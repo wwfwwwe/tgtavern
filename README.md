@@ -5,7 +5,7 @@
 
 把 [SillyTavern（酒馆）](https://github.com/SillyTavern/SillyTavern) 搬进 Telegram：**回一句就走**，生成在服务器上跑，写完 TG 推给你，角色还会主动来找你。
 
-适合不追求完美渲染、想随手玩的人。TG 只能显示粗体、斜体、剧透、代码、引用（含可折叠引用），美化面板和 HTML 渲染做不了。要完整渲染请用酒馆网页或 [TauriTavern](https://github.com/Darkatse/TauriTavern) 这类客户端，和本项目共用同一份酒馆数据就行。
+适合不追求完美渲染、想随手玩的人。TG 只能显示粗体、斜体、剧透、代码、引用（含可折叠引用），美化面板和 HTML 渲染做不了。要完整渲染请用酒馆网页或 [TauriTavern（TT 酒馆）](https://github.com/Darkatse/TauriTavern) 这类客户端，和本项目共用同一份酒馆数据就行。TT 酒馆可以通过 TT-Sync 和服务器同步，见[配合 TT 酒馆用](#配合-tt-酒馆用)。
 
 ## 它是怎么工作的
 
@@ -31,11 +31,13 @@ Telegram  ⇄  bot.py  ──CDP──▶  无头浏览器（tavpage.py）里常
 | `/wi` | 世界书开关 |
 | `/note` | 作者注释 |
 | `/api` `/model` | 切换 API / 中转站（读酒馆里存的密钥）、切换模型（可以输入任意模型名） |
-| `/img` | 插图：通过 ComfyUI 出图（读 [st-chatu8](https://github.com/damoshen123/st-chatu8) 扩展的设置） |
+| `/img` `/imgp` | 插图：通过 ComfyUI 出图（读 [st-chatu8](https://github.com/damoshen123/st-chatu8) 扩展的设置）/ 切换 chatu8 的插图提示词预设（直接改酒馆，手机上也跟着变） |
 | `/dm` | 主动消息：一段时间没说话，角色会来找你 |
 | `/stream` `/status` | 流式显示开关 / 当前状态 |
 
 其他：行动选项按钮、MVU 变量面板、思考过程折叠，菜单和提示用完自动消失、只留聊天。
+
+出错时：报错消息会一直留着，带「🔄 重试」按钮；你的消息如果没发进酒馆，bot 会记着，点 `/regen` 就把它重新发进去，不用重打。Vertex 429 会单独提示。
 
 ## 部署
 
@@ -94,7 +96,7 @@ docker compose restart sillytavern
 - 打开酒馆网页（见上一步的隧道），像平时一样导入角色卡、预设、世界书，填好 API；
 - 或者把你现有酒馆的 `data/default-user` 整个拷过来。
 
-想让几台设备共用同一份数据，可以用 Syncthing 之类的工具同步这个文件夹。
+想让几台设备共用同一份数据：手机上用 TT 酒馆的，见[配合 TT 酒馆用](#配合-tt-酒馆用)；别的情况可以用 Syncthing 之类的工具同步这个文件夹。
 
 你自己装的第三方扩展放进 `data/st/extensions/`。
 
@@ -142,6 +144,52 @@ git pull
 docker compose up -d --build
 ```
 
+## 配合 TT 酒馆用
+
+> ⚠️ 严禁商用，本套工具全部开源，免费；花钱买的、花钱找人部署的都是上当了。
+
+[TauriTavern（TT 酒馆）](https://github.com/Darkatse/TauriTavern) 是手机 / 电脑上的酒馆客户端，渲染完整。它的官方同步服务端 [TT-Sync](https://github.com/Darkatse/TT-Sync) 可以跑在你的服务器上，直接同步服务器酒馆的数据。这样就是：**想看完整美化时用 TT，想随手回一句时用 TG**，两边是同一份角色卡、预设、世界书和聊天。
+
+作者自己的组合：TT 2.4.0（安卓）+ TT-Sync 2.6.0 + 酒馆 1.19.0。
+
+### 用 Docker 起 TT-Sync
+
+接着上面的部署做（在 `tgtavern` 目录里）：
+
+```bash
+echo COMPOSE_PROFILES=tt >> .env          # 以后 docker compose 命令都会带上 tt-sync
+mkdir -p data/tt-sync
+cp extras/tt-sync/config.example.toml data/tt-sync/config.toml
+nano data/tt-sync/config.toml             # 把 public_url 改成你服务器的公网 IP 或域名
+sudo chown -R 1000:1000 data/tt-sync data/st
+docker compose up -d tt-sync
+docker compose run --rm tt-sync doctor
+```
+
+然后在服务器防火墙 / 云厂商的安全组里放行 **TCP 8443**。和酒馆的 8000 不一样，8443 是要开公网的：TT-Sync 自带 TLS 1.3、证书指纹固定和每台设备单独的签名密钥，没配对过的设备连不进来。
+
+### 配对手机
+
+```bash
+docker compose run --rm tt-sync pair open --rw
+```
+
+它会打出一个二维码和一条 `tauritavern://tt-sync/pair?…` 链接（10 分钟内有效）。在 TT 酒馆的同步设置里扫码或粘贴链接，配对好就能上传 / 下载了。
+
+建议的同步设置：**增量同步、较新的文件优先**。可以开自动同步，但建议只开「上传」，下载手动点。
+
+### 不用 Docker 的话
+
+按 [TT-Sync 的说明](https://github.com/Darkatse/TT-Sync) 装好后运行 `tt-sync onboard`，布局选 `silly-tavern`，数据目录指向酒馆的根目录（含 `data/` 和 `public/` 的那个文件夹），让它装成 systemd --user 服务。`config.toml` 里 `public_url` 填公网地址，再放行端口。
+
+### 使用习惯（重要）
+
+- **从 TT 换到 TG 前，在 TT 里点一下「上传」；从 TG 回 TT 前，先点「下载」**，再重新进一下聊天。
+- **一次只在一边玩。** 两边同时写同一个聊天，后同步的会盖掉先同步的。
+- bot 能认出 TT-Sync 同步过来的改动：TT-Sync 会保留文件原来的修改时间（mtime），所以 bot 判断「别处改过没有」时同时看 mtime 和 ctime。
+- TT 里的 API 来源、代理设置如果也同步上来，服务器上的酒馆页面（也就是 TG 这边）会跟着用同一套。
+- TT 的生成是它自己的后端发的，**不经过酒馆的服务器插件**：`extras/st-plugins/vertexprio` 只对 TG 和酒馆网页生效，对 TT 无效。TT 里出错时，错误会写进聊天正文而不是弹窗。
+
 ## 配置项
 
 都写在 `data/bot/config.json` 里，不写就用默认值。
@@ -163,13 +211,14 @@ docker compose up -d --build
 | `menu_life_sec` | `30` | 菜单多少秒没人点就删 |
 | `note_life_max` | `180` | 提示最多留多少秒 |
 | `health_port` | `9102` | 健康检查接口（容器内 127.0.0.1） |
+| `vertexprio_log` | 酒馆的 `plugins/vertexprio/log.txt` | vertexprio 插件日志，用来认出 Vertex 429；不用这个插件就不用管 |
 
 主动消息（`/dm`）的一组 `proactive_*` 配置见 `app/bot.py` 开头的说明。
 
 ## 已知注意
 
 - 页面刷新会打断正在执行的发送等操作，报错了点 `/regen` 重来。
-- 在别的设备上改过设置后，bot 下次干活前会先刷新无头页面，要慢一两分钟。
+- 在别的设备上改过设置（包括 TT-Sync 同步上来的）后，bot 下次干活前会先刷新无头页面，要慢一两分钟。
 - 很大的聊天打开慢：酒馆页面要整个读进来。
 - 杂活（主动消息的名单、判断卡片类型）由 bot 直接调 API，不走酒馆页面。
 - 代码是边玩边写出来的，能跑但不整洁。欢迎 PR。
@@ -184,7 +233,7 @@ docker compose up -d --build
 
 本项目的代码全部由 Claude Opus 5.5 编写。作者本人只参与了思路构建，负责提出想法。
 
-部分设计思路参考了 [TauriTavern](https://github.com/Darkatse/TauriTavern)，感谢作者 Darkatse。本项目没有直接使用它的代码。
+部分设计思路参考了 [TauriTavern](https://github.com/Darkatse/TauriTavern)，感谢作者 Darkatse。本项目没有直接使用它的代码；和 TT 酒馆同步用的是 Darkatse 的 [TT-Sync](https://github.com/Darkatse/TT-Sync) 官方镜像。
 
 插图功能借鉴了 [st-chatu8](https://github.com/damoshen123/st-chatu8)（智绘姬，作者「从前跟你一样」）的做法，并直接读取它的设置。
 

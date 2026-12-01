@@ -39,5 +39,19 @@ services:
     volumes:
       - ./data/bot:/data
       - ./data/st/data:/st/data
+      - ./data/st/plugins:/st/plugins:ro   # 只读：看 vertexprio 插件日志，认出 Vertex 429
     depends_on:
       - tavpage
+
+  # 可选：TT-Sync，让手机上的 TT 酒馆（TauriTavern）和这里的酒馆同步数据
+  # 默认不启动；要用就在 .env 里写 COMPOSE_PROFILES=tt（见 README「配合 TT 酒馆用」）
+  tt-sync:
+    image: ghcr.io/darkatse/tt-sync:latest
+    profiles: ["tt"]
+    restart: unless-stopped
+    user: "1000:1000"                  # 和酒馆容器的 node 用户一致，同步下来的文件酒馆才改得动
+    ports:
+      - "8443:8443"                    # 这个要对外开放：TT-Sync 自带 TLS 1.3 + 设备签名，手机靠它同步
+    volumes:
+      - ./data/tt-sync:/state          # 配置、证书、配对记录；升级时别删
+      - ./data/st:/st                  # 布局 silly-tavern-docker：/st/data/default-user、/st/extensions

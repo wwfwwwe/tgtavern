@@ -3654,7 +3654,7 @@ HELP = ("聊天都在酒馆里：各设备、网页、TG 是同一份，TG 里�
         "酒馆设置（直接改酒馆本身，手机上也跟着变）\n/preset 切换预设\n/entries 看条目开关（/entries 关键词）\n"
         "/toggle 关键词  开关条目\n/wi 世界书开关（/wi 关键词 搜索）\n/note 作者注释\n"
         "/api 切换 API / 中转站（酒馆里存的密钥）\n/model 切换模型\n\n"
-        "插图\n/img 插图设置（/img 开、/img 关、/img 测试）\n\n"
+        "插图\n/img 插图设置（/img 开、/img 关、/img 测试）\n/imgp 切换插图提示词预设\n\n"
         "主动消息\n/dm 今天谁会来找你（名单、杂活模型）\n/dm 来  随机叫一个人来找你\n\n"
         "其他\n/stream 流式显示开关（只影响 TG 这边）\n/status 当前状态")
 
@@ -4492,7 +4492,7 @@ async def post_init(app: Application):
         BotCommand("edit", "改写（回复某条）"), BotCommand("raw", "拿原文（回复某条）"),
         BotCommand("del", "删除（回复某条）"), BotCommand("branch", "开分支（回复某条）"),
         BotCommand("preset", "切换预设"), BotCommand("entries", "预设条目开关"), BotCommand("toggle", "开关条目"),
-        BotCommand("wi", "世界书开关"), BotCommand("img", "插图设置/测试"),
+        BotCommand("wi", "世界书开关"), BotCommand("img", "插图设置/测试"), BotCommand("imgp", "插图提示词预设"),
         BotCommand("note", "作者注释"), BotCommand("dm", "主动消息（谁会来找你）"),
         BotCommand("api", "切换 API/中转"), BotCommand("model", "切换模型"),
         BotCommand("stream", "流式显示开/关"), BotCommand("status", "当前状态"), BotCommand("help", "帮助")])
@@ -4506,7 +4506,7 @@ def main():
     cmds = {"chars": cmd_chars, "new": cmd_new, "chats": cmd_chats, "regen": cmd_regen, "continue": cmd_continue, "undo": cmd_undo,
             "edit": cmd_edit, "raw": cmd_raw, "del": cmd_del, "branch": cmd_branch,
             "preset": cmd_preset, "entries": cmd_entries, "toggle": cmd_toggle, "note": cmd_note,
-            "wi": cmd_wi, "img": cmd_img, "model": cmd_model, "api": cmd_api,
+            "wi": cmd_wi, "img": cmd_img, "imgp": cmd_imgp, "model": cmd_model, "api": cmd_api,
             "stream": cmd_stream, "stop": cmd_stop, "dm": cmd_dm, "addapi": cmd_addapi, "delapi": cmd_delapi, "status": cmd_status}
     app.add_handler(TypeHandler(Update, log_update), group=-1)
     app.add_handler(CommandHandler(["start", "help"], tracked("/help", cmd_start), filters=filters.UpdateType.MESSAGE))
@@ -4529,7 +4529,7 @@ def main():
 
 def card_mtime(card):
     try:
-        return os.stat(ST / "characters" / card["file"]).st_mtime
+        s = os.stat(ST / "characters" / card["file"]); return max(s.st_mtime, s.st_ctime)
     except OSError:
         return 0.0
 
@@ -4647,7 +4647,9 @@ async def st_gen(bot, chat_id, card, mode, text="", tg_id=None, chat=None):
     if mode == "new" and ms:
         await drop_kb(bot, chat_id, ms[-1])
     old = (list(target.get("tg") or []) + list(target.get("img_tg") or [])) if target else []
-    ids, dropped = [], not old            # 重新生成/继续：旧的那几条等新内容出字时删掉，新的发在最下面
+    ids, dropped = [], not old
+    if old:
+        await del_msgs(bot, chat_id, old); dropped = True   # fresh_v1：一点就先删旧的            # 重新生成/继续：旧的那几条等新内容出字时删掉，新的发在最下面
     if target and target.get("tg"):
         try:
             await bot.edit_message_reply_markup(chat_id=chat_id, message_id=target["tg"][-1], reply_markup=STOP_KB)
@@ -4671,8 +4673,13 @@ async def st_gen(bot, chat_id, card, mode, text="", tg_id=None, chat=None):
     rules = tag_rules(card, preset)
     typing = asyncio.create_task(typing_loop(bot, chat_id))
     wait_msg = None
-    if not stream_on and not target:
-        wait_msg = await bot.send_message(chat_id=chat_id, text="生成中…", reply_markup=STOP_KB)
+    if not stream_on or target:
+        tok = KEEP.set(True)
+        try:
+            wait_msg = await bot.send_message(chat_id=chat_id, reply_markup=STOP_KB,
+                text={"swipe": "🔄 重新生成中…", "continue": "➡️ 继续写中…"}.get(mode, "生成中…"))
+        finally:
+            KEEP.reset(tok)
     cache = {"shown": []}
     started, prev, fails, s = False, None, 0, s0
     t0 = time.monotonic()
@@ -4833,6 +4840,295 @@ SB = stbridge.Bridge(ST, CFG.get("cdp_url", "http://127.0.0.1:9222"), CFG.get("s
 
 
 CHAT_CACHE = {}
+
+
+
+# ---------------------------------------------------------------- 插图提示词预设（chatu8 的固定提示词预设）：直接改酒馆，三端通用  imgp_v1
+def yushe_labels(ks):
+    cur = c8().get("yusheid_comfyui")
+    return [("✅ " if k == cur else "") + k for k in ks]
+
+
+async def cmd_imgp(update: Update, ctx: ContextTypes.DEFAULT_TYPE, kw=None):
+    if not allowed(update): return
+    q = (cmd_arg(update) if kw is None else kw).strip().lower()
+    ks = [k for k in (c8().get("yushe") or {}) if q in k.lower()]
+    if not ks:
+        await update.effective_message.reply_text("没找到" if q else "chatu8 里没有固定提示词预设"); return
+    ks = recent_first(ks, [c8().get("yusheid_comfyui")], lambda n: n)
+    ctx.user_data["c8y"] = ks
+    tip = "\n⚠️ chatu8 开着「随机预设」，切了也是随机挑" if str(c8().get("randomYushe")) == "true" else ""
+    await update.effective_message.reply_text(
+        f"插图提示词预设 {len(ks)} 个（✅ = 现在用的；点一个切换，直接改酒馆，手机上也跟着变；/imgp 关键词 搜索）{tip}",
+        reply_markup=pager(yushe_labels(ks), 0, "y", "yp"))
+
+
+_cmd_img_old = cmd_img
+
+
+async def cmd_img(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    a = cmd_arg(update).strip()
+    if a.split(" ")[0] in ("预设", "preset"):
+        return await cmd_imgp(update, ctx, a.partition(" ")[2])
+    return await _cmd_img_old(update, ctx)
+
+
+_on_callback_old = on_callback
+
+
+async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    data = (q.data or "") if q else ""
+    if not data.startswith(("y:", "yp:")):
+        return await _on_callback_old(update, ctx)
+    if not allowed(update): return
+    await q.answer()
+    bot, chat_id, ks = ctx.bot, update.effective_chat.id, ctx.user_data.get("c8y") or []
+    if data.startswith("yp:"):
+        if CFG.get("auto_clean", True): forget(bot, chat_id, q.message.message_id, msg_life("", True))
+        await q.edit_message_reply_markup(pager(yushe_labels(ks), int(data[3:]), "y", "yp")); return
+    i = int(data[2:])
+    if i >= len(ks): return
+    if LOCK.locked():
+        await bot.send_message(chat_id=chat_id, text="还在生成中，稍等"); return
+    if CFG.get("auto_clean", True): forget(bot, chat_id, q.message.message_id, 0)
+    try:
+        async with LOCK:
+            await SB.fresh()
+            got = await SB.call("c8Yushe", ks[i])
+    except Exception as e:
+        await bot.send_message(chat_id=chat_id, text=f"切换插图提示词预设失败：{err_text(e)[:300]}"); return
+    await bot.send_message(chat_id=chat_id, text=f"插图提示词预设已切换：{got}（酒馆里也跟着变，下一张图起生效）")
+
+# ======== unsent_v1：你的消息没进酒馆时 bot 记着，/regen 把它重新发进去（不再去重生成上一条回复）
+def _unsent(card):
+    u = STATE.get("unsent") or {}
+    return u if card and u.get("card") == card["file"] and u.get("text") else None
+
+
+def _in_chat(chat, text):
+    t = (text or "").strip()[:60]
+    return any(m["role"] == "user" and (m.get("content") or "").strip()[:60] == t
+               for m in ((chat or {}).get("messages") or [])[-3:])
+
+
+def _unsent_tip(card):
+    u = _unsent(card)
+    if u and _in_chat(load_chat(card), u["text"]):
+        STATE.pop("unsent", None); save_state()
+        return "\n\n你的消息已经在酒馆里了，点 /regen 让角色回复"
+    return "\n\n你的消息没进酒馆，bot 记着它：点 /regen 会把它重新发进去（不用重打）" if u else ""
+
+
+async def user_turn(bot, chat_id, raw_text, tg_id=None, echo=False):
+    card = cur_card()
+    if not card:
+        await bot.send_message(chat_id=chat_id, text="先用 /chars 选角色"); return
+    if LOCK.locked() and not PRO["busy"]:
+        await bot.send_message(chat_id=chat_id, text="上一条还在生成，稍等"); return
+    async with LOCK:
+        if echo:
+            tok = KEEP.set(True)
+            try:
+                tg_id = (await bot.send_message(chat_id=chat_id, text="➡️ " + raw_text)).message_id
+            finally:
+                KEEP.reset(tok)
+        STATE["unsent"] = {"card": card["file"], "text": raw_text, "tg": tg_id}; save_state()
+        try:
+            await st_gen(bot, chat_id, card, "new", raw_text, tg_id)
+            STATE.pop("unsent", None); save_state()
+        except Exception as e:
+            log.exception("gen")
+            await gen_error(bot, chat_id, e, _unsent_tip(card))
+
+
+_regen_plain = regen
+
+
+async def regen(bot, chat_id):
+    card = cur_card(); u = _unsent(card)
+    if u and not LOCK.locked():
+        async with LOCK:
+            try:
+                chat = await pull_chat(card)
+                if not _in_chat(chat, u["text"]):
+                    await bot.send_message(chat_id=chat_id, text="↩️ 你上次那句没进酒馆，重新发进去…")
+                    await st_gen(bot, chat_id, card, "new", u["text"], u.get("tg"), chat=chat)
+                    STATE.pop("unsent", None); save_state()
+                    return
+            except Exception as e:
+                log.exception("regen-unsent")
+                await gen_error(bot, chat_id, e, _unsent_tip(card)); return
+        STATE.pop("unsent", None); save_state()
+    return await _regen_plain(bot, chat_id)
+
+
+# ======== errkeep_v1：报错消息留着，等 /regen 或发新消息时才删；能认出 Vertex 429
+TIP_429 = "\n\n（Vertex 429：Google 那边额度挤满了，高优也没挤进去。等几分钟再点重试，或 /api 换中转站）"
+
+
+def _why_429(e):
+    if "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e):
+        return TIP_429
+    from datetime import datetime, timezone
+    try:
+        lines = Path(CFG.get("vertexprio_log") or ST.parent.parent / "plugins/vertexprio/log.txt").read_text(errors="ignore").splitlines()[-6:]
+    except OSError:
+        return ""
+    for ln in reversed(lines):
+        if " HTTP " in ln:
+            try:
+                t = datetime.strptime(ln[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+            except Exception:
+                return ""
+            return TIP_429 if " HTTP 429" in ln and time.time() - t < 900 else ""
+    return ""
+
+
+async def gen_error(bot, chat_id, e, extra=""):
+    tok = KEEP.set(True)
+    try:
+        m = await bot.send_message(chat_id=chat_id, text=f"出错了：{err_text(e)[:1500]}{_why_429(e)}{extra}",
+                                   reply_markup=InlineKeyboardMarkup([[Btn("🔄 重试", callback_data="regen")]]))
+    finally:
+        KEEP.reset(tok)
+    STATE.setdefault("errmsgs", []).append([chat_id, m.message_id]); save_state()
+
+
+async def _clear_errs(bot):
+    for cid, mid in STATE.pop("errmsgs", None) or []:
+        try:
+            await bot.delete_message(chat_id=cid, message_id=mid)
+        except Exception:
+            pass
+    save_state()
+
+
+_regen_errkeep = regen
+_user_turn_errkeep = user_turn
+
+
+async def regen(bot, chat_id):
+    await _clear_errs(bot)
+    return await _regen_errkeep(bot, chat_id)
+
+
+async def user_turn(bot, chat_id, raw_text, tg_id=None, echo=False):
+    await _clear_errs(bot)
+    return await _user_turn_errkeep(bot, chat_id, raw_text, tg_id, echo)
+
+
+# ======== fresh_v1：撤回/切聊天后把最新一条重新发到最下面；重新生成/继续/翻页一点就先删旧的
+async def _fresh_last(bot, chat_id, card, chat):
+    if not chat or not chat["messages"]:
+        return
+    m = chat["messages"][-1]
+    await del_msgs(bot, chat_id, (m.get("tg") or []) + (m.get("img_tg") or []))
+    m["tg"], m["img_tg"] = [], []
+    await show_msg(bot, chat_id, card, chat, len(chat["messages"]) - 1, new=True)
+
+
+async def cmd_undo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not allowed(update): return
+    card = cur_card()
+    if not card:
+        await update.message.reply_text("先用 /chars 选角色"); return
+    if LOCK.locked():
+        await update.message.reply_text("还在生成中，稍等"); return
+    bot, cid = ctx.bot, update.effective_chat.id
+    async with LOCK:
+        chat = await pull_chat(card)
+        ms = chat["messages"]
+        cut, j = [], len(ms) - 1
+        if j >= 0 and ms[j]["role"] == "assistant" and not ms[j].get("greeting"):
+            cut.append(j); j -= 1
+        if j >= 0 and ms[j]["role"] == "user":
+            cut.append(j)
+        if not cut:
+            await update.message.reply_text("没有可撤回的"); return
+        for m in [ms[i] for i in cut]: await del_msgs(bot, cid, (m.get("tg") or []) + (m.get("img_tg") or []))
+        await SB.call("cut", f"{min(cut)}-{max(cut)}" if len(cut) > 1 else str(cut[0]))
+        STATE.pop("unsent", None); save_state()
+        chat = await pull_chat(card)
+        await update.message.reply_text(f"已撤回上一轮，剩 {len(chat['messages'])} 条")
+        await _fresh_last(bot, cid, card, chat)
+
+
+async def restore_chat(bot, chat_id, name):
+    card = cur_card()
+    if not card or not st_chat_file(card, name).exists():
+        await bot.send_message(chat_id=chat_id, text="找不到这个聊天了"); return
+    async with LOCK:
+        old = load_chat(card)
+        if old and old["messages"]: await drop_kb(bot, chat_id, old["messages"][-1])
+        wait = await bot.send_message(chat_id=chat_id, text=f"⏳ 正在打开聊天「{name}」…（聊天越大越慢）")
+        try:
+            chat = await pull_chat(card, name)
+        except Exception as e:
+            await bot.send_message(chat_id=chat_id, text=f"切换聊天失败：{err_text(e)[:300]}"); return
+        finally:
+            await del_msgs(bot, chat_id, [wait.message_id])
+        await bot.send_message(chat_id=chat_id, text=f"已切到聊天「{name}」（{len(chat['messages'])} 条）")
+        await _fresh_last(bot, chat_id, card, chat)
+
+
+async def select_char(bot, chat_id, fname, chat_name=None):
+    card = get_card(fname)
+    if not card:
+        await bot.send_message(chat_id=chat_id, text="角色卡读取失败"); return
+    old = cur_card()
+    if old:
+        oc = load_chat(old)
+        if oc and oc["messages"]: await drop_kb(bot, chat_id, oc["messages"][-1])
+    STATE["char"] = fname; push_recent("recent_chars", fname); save_state()
+    wait = await bot.send_message(chat_id=chat_id, text=f"⏳ 正在打开「{card['name']}」…（聊天越大越慢）")
+    try:
+        async with LOCK:
+            chat = await pull_chat(card, chat_name)
+    except Exception as e:
+        log.exception("打开角色")
+        await bot.send_message(chat_id=chat_id, text=f"打开「{card['name']}」失败：{err_text(e)[:500]}"); return
+    finally:
+        await del_msgs(bot, chat_id, [wait.message_id])
+    if not chat["messages"]:
+        await bot.send_message(chat_id=chat_id, text=f"（{card['name']} 没有开场白，直接说话吧）"); return
+    tip = "这个聊天是 TA 来搭讪时新开的" if chat_name else "接着酒馆里最近的聊天"
+    await bot.send_message(chat_id=chat_id,
+                           text=f"已切换到「{card['name']}」，{tip}「{chat['id']}」（{len(chat['messages'])} 条）。"
+                                f"/new 新开，/chats 换别的聊天。")
+    await _fresh_last(bot, chat_id, card, chat)
+
+
+async def do_swipe(update: Update, ctx, d):
+    q = update.callback_query
+    bot, chat_id = ctx.bot, update.effective_chat.id
+    card = cur_card()
+    chat = await chat_now(card) if card else None
+    m = chat["messages"][-1] if chat and chat["messages"] else None
+    if not m or m["role"] != "assistant" or q.message.message_id not in (m.get("tg") or []):
+        await q.answer("只能翻最后一条回复"); return
+    if LOCK.locked():
+        await q.answer("还在生成中"); return
+    n, i = len(swipes_of(m)), m.get("sid", 0) + d
+    if m.get("greeting"):
+        i %= n
+    elif i < 0:
+        await q.answer("已经是第一个了"); return
+    elif i >= n:
+        await q.answer()
+        await regen(bot, chat_id); return
+    await q.answer()
+    async with LOCK:
+        await del_msgs(bot, chat_id, (m.get("tg") or []) + (m.get("img_tg") or []))   # 一点就先删旧的
+        m["tg"], m["img_tg"] = [], []
+        try:
+            await pull_chat(card)
+            await SB.call("swipeTo", i)
+            chat = await pull_chat(card)
+        except Exception as e:
+            log.exception("swipe"); await bot.send_message(chat_id=chat_id, text=f"翻页失败：{err_text(e)[:300]}")
+        chat["messages"][-1]["tg"], chat["messages"][-1]["img_tg"] = [], []
+        await show_msg(bot, chat_id, card, chat, len(chat["messages"]) - 1, new=True)
 
 
 if __name__ == "__main__":

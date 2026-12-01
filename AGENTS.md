@@ -22,7 +22,8 @@ Telegram ⇄ app/bot.py ──CDP──▶ 无头 Chromium（app/tavpage.py）�
 
 - **生成在页面里**：bot 经 Playwright `connect_over_cdp` 连上 tavpage 起的浏览器，注入 `app/stbridge.js`（挂在 `window.__TGB2__` 上），调用酒馆内部函数发送、继续、重新生成、切预设、开关世界书等，再轮询拿流式输出。所以用户的预设、正则、酒馆助手脚本、MVU、数据库扩展都照常生效。
 - **bot 只读文件、不直接生成聊天**。改设置都经页面完成，这样酒馆自己会保存，各设备看到的是同一份。
-- **新鲜度**：`stbridge.py` 比较 settings.json / 世界书 / 预设的修改时间和页面上次读取的时间，在别处改过就先刷新页面；当前聊天文件在别处改过就先重读聊天。
+- **新鲜度**：`stbridge.py` 比较 settings.json / 世界书 / 预设的修改时间和页面上次读取的时间，在别处改过就先刷新页面；当前聊天文件在别处改过就先重读聊天。时间一律取 `max(st_mtime, st_ctime)`（`stbridge._mt`、`_newest`，`bot.card_mtime`）：TT-Sync 同步文件时会保留原来的 mtime，只看 mtime 会漏掉 TT 那边的改动。**不要改回只看 mtime。**
+- **TT 酒馆**：可选的 `tt-sync` 服务（compose profile `tt`）把 `./data/st` 挂到 `/st`，布局 `silly-tavern-docker`，以 uid 1000 运行。TT 的生成走它自己的后端，不经过酒馆服务器插件。
 - **杂活**（主动消息的名单挑选、判断单人卡还是多人卡）由 bot 直接调 API（`aux_call`），不经页面。
 
 ## 文件
@@ -36,6 +37,7 @@ Telegram ⇄ app/bot.py ──CDP──▶ 无头 Chromium（app/tavpage.py）�
 | `app/tg_html.py` | 把酒馆美化正则输出的 HTML 翻译成 TG 能显示的格式，原则是不吞内容 |
 | `extras/st-extensions/*` | 可选的酒馆前端扩展（见 README 第 5 步） |
 | `extras/st-plugins/vertexprio` | 可选的酒馆服务器插件：给 Vertex 请求加 Priority PayGo header（**会按优先级价格计费**） |
+| `extras/tt-sync/config.example.toml` | 可选的 TT-Sync 配置模板（见 README「配合 TT 酒馆用」） |
 | `scripts/st-setup.py` | 改酒馆 config.yaml：开 basicAuth、关白名单、开服务器插件 |
 | `docker-compose.yml` | 三个服务：`sillytavern`、`tavpage`、`bot`（bot 用 `network_mode: service:tavpage`，这样才能经 127.0.0.1:9222 连浏览器） |
 
@@ -49,6 +51,8 @@ Telegram ⇄ app/bot.py ──CDP──▶ 无头 Chromium（app/tavpage.py）�
 - **内存**：大世界书、大聊天会让页面占好几 G 内存。某些预设会让页面内存暴涨，换个预设试试。`tavpage` 的 `shm_size` 太小，Chromium 会崩。
 - **页面刷新**：新聊天第一次生成后，某些扩展（比如数据库扩展）初始化时可能让页面自己刷新一次；这时正在执行的发送会报错，让用户 `/regen`。
 - **ARM 服务器**：Playwright 的 chromium-headless-shell 和酒馆镜像都支持 arm64，但第一次构建要下载不少东西。国内服务器在 `docker-compose.yml` 里填 pip 和 Playwright 镜像。
+- **TT-Sync 的 8443 要开公网，酒馆的 8000 不要开**：别把两者搞混。TT-Sync 有 TLS + 设备签名，酒馆只有 basicAuth。
+- **TT 和 TG 同时写同一个聊天会互相覆盖**：提醒用户切换前在 TT 里上传 / 下载，一次只在一边玩。
 - **改 bot.py 前先跑一遍** `python3 -m pyflakes app/bot.py`，看有没有未定义的名字。
 
 ## 贡献

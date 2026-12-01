@@ -1,0 +1,14 @@
+# TT-Sync 配置（Docker 版）。拷到 data/tt-sync/config.toml 再改 public_url。
+# 字段说明见 https://github.com/Darkatse/TT-Sync/blob/main/config.toml.example
+# ⚠️ 严禁商用，本套工具全部开源，免费。
+
+# 容器里的路径：docker-compose.yml 把 ./data/st 挂到了 /st
+workspace_path = "/st"
+layout = "silly-tavern-docker"
+
+# 手机连过来用的地址：改成你服务器的公网 IP 或域名（端口不是 443 就要带上）
+public_url = "https://你的服务器IP:8443"
+listen = "0.0.0.0:8443"
+
+[ui]
+language = "zh-cn"

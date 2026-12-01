@@ -1,7 +1,7 @@
 (() => {
 // TG bot <-> 无头酒馆页面的桥。用 page.evaluate(本文件) 注入，挂在 window.__TGB2__ 上。
 // 改了这个文件要把 V 加 1（bot 看到版本不同会重新注入）
-const V = 3;
+const V = 5;
 if (window.__TGB2__ && window.__TGB2__.v === V) return 'already';
 const c = () => SillyTavern.getContext();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -51,6 +51,15 @@ if (!window.__tgbHooks) {
 const saveSettings = async () => { await (await import('/script.js')).saveSettings(); };
 const lastMsg = () => { const ch = c().chat || []; return ch[ch.length - 1] || {}; };
 const lastSid = () => lastMsg().swipe_id || 0;
+const conn = async () => {
+  const m = await import('/script.js');
+  if (m.online_status === undefined || m.online_status !== 'no_connection') return true;
+  const b = document.querySelector('#api_button_openai'); if (b) b.click();
+  for (let k = 0; k < 60 && m.online_status === 'no_connection'; k++) await sleep(500);
+  if (m.online_status === 'no_connection') throw new Error('酒馆显示 API 没连上，自动重连也没成功' + (S.err ? '：' + S.err : ''));
+  return true;
+};
+S.conn = async () => String((await import('/script.js')).online_status);
 
 S.io = () => ({ boot: S.boot, inj: S.inj, own: S.own, chatIO: S.chatIO, charIO: S.charIO });
 
@@ -98,11 +107,15 @@ S.ensure = async (avatar, want, cardMt) => {
 S.reloadChat = async () => { await c().reloadCurrentChat(); return (c().chat || []).length; };
 
 S.send = async (text) => {
+  await conn();
+  const m = await import('/script.js'), n0 = (c().chat || []).length;
   const ta = document.querySelector('#send_textarea');
   ta.value = text;
   ta.dispatchEvent(new Event('input', { bubbles: true }));
   document.querySelector('#send_but').click();
-  return true;
+  for (let k = 0; k < 40; k++) { if (m.is_send_press || (c().chat || []).length > n0 || !ta.value) return true; await sleep(250); }
+  ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true }));
+  throw new Error('消息没发进酒馆（页面没收下，可能 API 没连上或被脚本拦了）' + (S.err ? '：' + S.err : ''));
 };
 
 S.swipe = async (d) => {
@@ -127,6 +140,7 @@ S.swipeTo = async (k) => {
 };
 
 S.regen = async () => {
+  await conn();
   const m = lastMsg(), n = (m.swipes || []).length || 1;
   if ((m.swipe_id || 0) < n - 1) await S.swipeTo(n - 1);
   const el = document.querySelector('#chat .last_mes .swipe_right');
@@ -136,6 +150,7 @@ S.regen = async () => {
 };
 
 S.cont = async () => {
+  await conn();
   c().executeSlashCommandsWithOptions('/continue').catch(e => { S.err = String((e && e.message) || e); S.errAt = Date.now(); });
   return true;
 };
@@ -303,6 +318,16 @@ S.note = async (text, depth, freq) => {
   if (freq !== null && freq !== undefined) md.note_interval = freq;
   if (text !== null || depth !== null || freq !== null) await (await import('/script.js')).saveMetadata();
   return { text: md.note_prompt || '', depth: md.note_depth, freq: md.note_interval };
+};
+
+S.c8Yushe = async (id) => {
+  const s = (c().extensionSettings || {})['st-chatu8'];
+  if (!s) throw new Error('页面里没有 chatu8 的设置');
+  if (!s.yushe || !s.yushe[id]) throw new Error('chatu8 里没有这个提示词预设：' + id);
+  s.yusheid_comfyui = id;
+  try { const el = document.getElementById('yusheid_comfyui'); if (el) el.value = id; } catch (e) {}
+  await saveSettings();
+  return s.yusheid_comfyui;
 };
 
 return 'installed';

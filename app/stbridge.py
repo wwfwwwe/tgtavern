@@ -19,7 +19,7 @@ TRANSIENT = ("Execution context was destroyed", "Target closed", "has been close
 
 def _mt(p):
     try:
-        return os.stat(p).st_mtime
+        s = os.stat(p); return max(s.st_mtime, s.st_ctime)
     except OSError:
         return 0.0
 
@@ -111,7 +111,7 @@ class Bridge:
                 with os.scandir(self.st / d) as it:
                     for e in it:
                         if e.name.endswith(".json"):
-                            m = max(m, e.stat().st_mtime)
+                            s = e.stat(); m = max(m, s.st_mtime, s.st_ctime)
             except OSError:
                 pass
         return m
